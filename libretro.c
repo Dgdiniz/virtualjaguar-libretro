@@ -7471,7 +7471,12 @@ bool retro_load_game(const struct retro_game_info *info)
 
    /* The frontend will load .srm data into our save buffer (returned by
     * retro_get_memory_data) after this function returns but before the
-    * first retro_run(). We unpack it on the first frame. */
+    * first retro_run(). We unpack it on the first frame. The buffer starts
+    * as the EEPROM is at power-on (every word 0xFFFF, a blank part), so a
+    * frontend that has no save for the game leaves the EEPROM blank: left
+    * zeroed, the first frame would unpack zeros into it, which a game whose
+    * check is a plain sum takes for a valid save. */
+   eeprom_pack_save_buf();
    save_data_needs_unpack = true;
 
    /* Content type is now known — refresh which options apply to it. */
