@@ -251,8 +251,15 @@ extern uint32_t jaguarMainROMCRC32;
 extern void (*eeprom_dirty_cb)(void);
 
 /* Save buffer for RETRO_MEMORY_SAVE_RAM.
- * Regular carts: 128 bytes (64 x 16-bit EEPROM words, big-endian packed),
+ * Regular carts: 128 bytes (64 x 16-bit EEPROM words, low byte first),
  *                followed by 128 bytes of CD EEPROM (64 x 16-bit words).
+ *
+ * Low byte first is the order of the saves the core's earlier versions left:
+ * they handed eeprom_ram itself to the frontend as the save memory, so a
+ * frontend on a little-endian machine (WebAssembly, x86, ARM) kept the words
+ * as they lie in its memory. Packing them the other way would make every
+ * such save read with its bytes turned, and a game would take it for
+ * damaged and write it again from scratch.
  * Memory Track cart (CRC 0xFDF37F47): mtMem is used directly (128K).
  *
  * EEPROM banks stay in sync on every write via eeprom_dirty_cb, so
@@ -262,7 +269,7 @@ extern void (*eeprom_dirty_cb)(void);
  * mt_flush_save_buf copies at most once per frame (and whenever a SRAM
  * consumer reads the pointer), which is the freshness those frontends
  * need. */
-#define EEPROM_SAVE_SIZE    128  /* 64 x 16-bit words, big-endian */
+#define EEPROM_SAVE_SIZE    128  /* 64 x 16-bit words, low byte first */
 #define CD_EEPROM_SAVE_SIZE 128  /* CD EEPROM: 64 x 16-bit words */
 #define MT_SAVE_SIZE        0x20000  /* 128K Memory Track */
 /* CD content carries the EEPROM pair AND a Memory Track, so its save buffer
@@ -7630,7 +7637,7 @@ unsigned retro_api_version(void)
 }
 
 /* Pack eeprom_ram[] and cdrom_eeprom_ram[] into the save buffer
- * (big-endian byte order).  Called on every EEPROM write via
+ * (low byte first, see above).  Called on every EEPROM write via
  * eeprom_dirty_cb so the buffer is always up-to-date for frontends
  * that cache the pointer. */
 static void eeprom_pack_save_buf(void)
@@ -7638,14 +7645,14 @@ static void eeprom_pack_save_buf(void)
    unsigned i;
    for (i = 0; i < 64; i++)
    {
-      eeprom_save_buf[(i * 2) + 0] = eeprom_ram[i] >> 8;
-      eeprom_save_buf[(i * 2) + 1] = eeprom_ram[i] & 0xFF;
+      eeprom_save_buf[(i * 2) + 0] = eeprom_ram[i] & 0xFF;
+      eeprom_save_buf[(i * 2) + 1] = eeprom_ram[i] >> 8;
    }
    /* CD EEPROM follows cart EEPROM in the save buffer */
    for (i = 0; i < 64; i++)
    {
-      eeprom_save_buf[EEPROM_SAVE_SIZE + (i * 2) + 0] = cdrom_eeprom_ram[i] >> 8;
-      eeprom_save_buf[EEPROM_SAVE_SIZE + (i * 2) + 1] = cdrom_eeprom_ram[i] & 0xFF;
+      eeprom_save_buf[EEPROM_SAVE_SIZE + (i * 2) + 0] = cdrom_eeprom_ram[i] & 0xFF;
+      eeprom_save_buf[EEPROM_SAVE_SIZE + (i * 2) + 1] = cdrom_eeprom_ram[i] >> 8;
    }
    /* Memory Track NVRAM follows both EEPROM banks (CD content only). */
    if (jaguar_cd_mode)
@@ -7681,12 +7688,12 @@ static void eeprom_unpack_save_buf(void)
 {
    unsigned i;
    for (i = 0; i < 64; i++)
-      eeprom_ram[i] = ((uint16_t)eeprom_save_buf[(i * 2) + 0] << 8)
-                    | eeprom_save_buf[(i * 2) + 1];
+      eeprom_ram[i] = ((uint16_t)eeprom_save_buf[(i * 2) + 1] << 8)
+                    | eeprom_save_buf[(i * 2) + 0];
    for (i = 0; i < 64; i++)
       cdrom_eeprom_ram[i] =
-            ((uint16_t)eeprom_save_buf[EEPROM_SAVE_SIZE + (i * 2) + 0] << 8)
-          |  eeprom_save_buf[EEPROM_SAVE_SIZE + (i * 2) + 1];
+            ((uint16_t)eeprom_save_buf[EEPROM_SAVE_SIZE + (i * 2) + 1] << 8)
+          |  eeprom_save_buf[EEPROM_SAVE_SIZE + (i * 2) + 0];
    if (jaguar_cd_mode)
       memcpy(mtMem, eeprom_save_buf + MT_SAVE_OFFSET, MT_SAVE_SIZE);
 }
